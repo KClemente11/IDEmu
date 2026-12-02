@@ -208,7 +208,7 @@
     }
     async function openOverlay(e, b) {
       await IDE.busy(b, async () => {
-        try { await post('/api/env/' + e.id + '/overlay/open'); toast('Pasta do overlay aberta. Depois de mudar os arquivos, recompile o ambiente e inicie com boot completo.', 'info'); } catch (er) { toastErr(er); }
+        try { await post('/api/env/' + e.id + '/overlay/open'); toast('Overlay folder opened. Use Reload overlay while the emulator is running, or rebuild to keep the changes across boots.', 'info'); } catch (er) { toastErr(er); }
       });
     }
     async function buildEnv(e, b) {

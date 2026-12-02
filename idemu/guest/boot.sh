@@ -4,6 +4,10 @@
 R=/fs/sda0/repository/istep
 # (o host já montou os discos e criou os atalhos /bin /lib /etc /opt /var -> $R/...)
 export PATH=/boot/bin:/bin:/opt/sys/bin:/opt/car/bin:/opt/core/bin:.
+# Mapeia o Homebrew do overlay para o caminho usado no head unit fisico.
+if [ -d "$R/evo" ] && [ ! -e /fs/sda1/evo ] && [ ! -L /fs/sda1/evo ]; then
+    ln -sP "$R/evo" /fs/sda1/evo
+fi
 export LD_LIBRARY_PATH=/opt/hmi/lib:/opt/hmi/otf:/boot/lib:/lib:/usr/lib:/opt/sys/lib:/opt/car/lib:.
 # camada de tradução do hardware (GL/EGL/screen/ILM/OTF -> host)
 ln -sP /fs/shim/lib/libscreen.so.1 /lib/libscreen.so.1

@@ -1,6 +1,7 @@
 """Execução de um ambiente: renderizador (glhost) + QEMU + console serial + canais (shell, dados) + CAN/GPS/SSH."""
 import os, sys, time, json, shlex, hashlib, socket, select, subprocess, threading, signal, mmap, struct, zlib, collections
-from . import mapsvc, catalog
+from . import mapsvc, catalog, vehicle_glsl
+from .overlay_reload import OverlayReload
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -59,6 +60,8 @@ class ShellMux:
         while not self.stop:
             try: c, _ = self.srv.accept()
             except OSError: return
+            if isinstance(self.path, tuple):
+                c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             with self.lock: self.clients.append(c)
             threading.Thread(target=self._client, args=(c,), daemon=True).start()
     def _client(self, c):
@@ -145,6 +148,10 @@ class Runtime:
         installed = os.path.join(BIN, 'shader_index.txt')
         return installed if os.path.isfile(installed) else os.path.join(self.img, 'shader_index.txt')
 
+    def _experimental_f90_paint(self):
+        return (str(self.env.get('chassis', '')).upper() == 'F90'
+                and os.environ.get('IDEMU_EXPERIMENTAL_F90_PAINT') == '1')
+
     def snapshot_key(self):
         """Muda quando qualquer coisa que o snapshot embute muda: imagens (inclusive shim.img, onde fica a codificação), binários, CPU."""
         parts = [SNAP_FORMAT, CPU, SETBITS, os.environ.get('IDEMU_CPU'), os.environ.get('IDEMU_QEMU_EXTRA')]
@@ -154,6 +161,8 @@ class Runtime:
         if os.path.isfile(index):
             with open(index, 'rb') as f:
                 parts.append(hashlib.sha256(f.read()).hexdigest())
+        parts.append(vehicle_glsl.shader_key(os.path.join(self.bin, 'glsl'),
+                                             experimental_f90_paint=self._experimental_f90_paint()))
         return hashlib.sha256(repr(parts).encode()).hexdigest()
 
     def snapshot_valid(self):
@@ -191,6 +200,7 @@ class Runtime:
         import shutil
         shutil.rmtree(self.run, ignore_errors=True); os.makedirs(self.ctl); os.makedirs(self.logd, exist_ok=True)
         self.state = 'booting'; self.err = None; self.t0 = time.time(); self.marks = {}; self.step = 'Iniciando'; self.pct = 1; self._fm = None; self._lastseq = None; self.fps_t = collections.deque(maxlen=400)
+        self.overlay_reload = OverlayReload(self)
         self.stop_ev.clear()
         threading.Thread(target=self._boot, daemon=True).start()
 
@@ -221,8 +231,10 @@ class Runtime:
                 if not os.access(B + name, os.X_OK):
                     raise RuntimeError(f'Missing {name}. Build the iDrive 5/6 backend as described in docs/WINDOWS.md.')
         gls, ser, ser2, ser1, ser4 = R + 'gl.sock', R + 'ser.sock', R + 'ser2.sock', R + 'ser1.sock', R + 'ser4.sock'
+        shader_dir = vehicle_glsl.stage_shaders(B + 'glsl', os.path.join(self.ctl, 'glsl'),
+                                               experimental_f90_paint=self._experimental_f90_paint())
         env = dict(os.environ, GLHOST_SOCK=gls, OMAP5_GLSOCK=gls, GLHOST_SHIDX=self._shader_index_path(),
-                   GLHOST_GLSLDIR=B + 'glsl', GLHOST_MAPCACHE=mapsvc.CACHE, GLHOST_CTL=self.ctl, GLHOST_FRAME=self.frame_path,
+                   GLHOST_GLSLDIR=shader_dir, GLHOST_MAPCACHE=mapsvc.CACHE, GLHOST_CTL=self.ctl, GLHOST_FRAME=self.frame_path,
                    OMAP5_SETBITS=SETBITS)
         if catalog.WSL and os.path.isdir(B + 'lib'):
             env['LD_LIBRARY_PATH'] = os.pathsep.join(filter(None, (B + 'lib', env.get('LD_LIBRARY_PATH'))))
@@ -643,10 +655,12 @@ class Runtime:
     # ---------- status ----------
     def status(self):
         net = self.env.get('net', {})
+        reload = getattr(self, 'overlay_reload', None)
         return {'state': self.state, 'env': self.id, 'uptime_s': round(time.time() - self.t0, 1) if self.t0 and self.state != 'stopped' else 0,
                 'boot_step': self.step, 'boot_pct': self.pct,
                 'ports': {'ssh': None if self.native else net.get('ssh_port'), 'can': net.get('can_port'), 'gps': net.get('gps_port')},
-                'frame_seq': self.frame_seq(), 'fps': self._fps(), 'error': self.err, 'boot_kind': self.boot_kind, 'marks': self.marks}
+                'frame_seq': self.frame_seq(), 'fps': self._fps(), 'error': self.err, 'boot_kind': self.boot_kind, 'marks': self.marks,
+                'overlay_reload': reload.status() if self.state == 'running' and reload else None}
 
     def _fps(self):
         now = time.time(); ft = self.fps_t

@@ -1,7 +1,10 @@
 import struct,sys
 class Q6:
-    def __init__(s,path,base=0):
-        s.d=open(path,'rb').read(); s.base=base
+    def __init__(s,path,base=0,*,data=None):
+        if data is None:
+            with open(path,'rb') as f:
+                data=f.read()
+        s.d=data; s.base=base
         s.sb_off=base+0x2000; s.parse(s.sb_off)
     def parse(s,off):
         b=s.d[off:off+512]
@@ -33,12 +36,19 @@ class Q6:
         o=(n-1)*128; bl=s.itab[o//s.bs]; b=s.blk(bl)[o%s.bs:o%s.bs+128]
         sz,uid,gid,ft,mt,at,ct,mode,ext=struct.unpack('<QIIIIIIHH',b[:36]); ptr=struct.unpack('<16I',b[36:100]); lv,st=b[100],b[101]
         return dict(n=n,size=sz,uid=uid,gid=gid,ft=ft,mt=mt,at=at,ct=ct,mode=oct(mode),ext=ext,ptr=[hex(p) for p in ptr if p!=0xffffffff],_ptr=ptr,lv=lv,st=st,u2=b[102:104].hex(),rest=b[104:128].hex())
-    def ls(s,n):
+    def ls(s,n,*,long_names=False):
         i=s.inode(n); d=s.fdata(i['size'],i['_ptr'],i['lv']); out=[]
         for k in range(0,len(d),32):
             e=d[k:k+32]; ino=struct.unpack('<I',e[:4])[0]; ln=e[4]
             if ino==0: continue
             if ln<=27: out.append((ino,e[5:5+ln],None))
+            elif long_names:
+                if not hasattr(s,'ltab'):
+                    s.ltab=s.walk(*s.roots['Longfile'][:3])
+                index=struct.unpack_from('<I',e,8)[0]
+                block=s.blk(s.ltab[index])
+                length=struct.unpack_from('<H',block)[0]
+                out.append((ino,block[2:2+length],None))
             else: out.append((ino,'LONG',e[5:32].hex()))
         return out
 if __name__=='__main__':

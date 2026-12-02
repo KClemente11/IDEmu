@@ -66,15 +66,22 @@
 
   /* ====================================================================== view */
   function mount(root) {
-    const R = { status: null, lastSeq: -1, haveImage: false, objUrl: null, tabs: {}, activeTab: null, ringAngle: 0, prevState: null, notified: false };
+    const R = { status: null, lastSeq: -1, haveImage: false, objUrl: null, tabs: {}, activeTab: null, ringAngle: 0, prevState: null, notified: false, reloadRevision: 0 };
     const dead = () => R.dead;
 
     /* ---------- DOM ---------- */
     const barEnv = h('div', { class: 'rb-env' }), barState = h('span'), barUp = h('span', { class: 'rb-stat' }), barFps = h('span', { class: 'rb-stat' });
     const stopBtn = h('button', { class: 'btn danger-o', type: 'button' }, ic('stop', 16), 'Parar');
+    const reloadBtn = h('button', { class: 'btn', type: 'button', hidden: true,
+      title: 'Apply HMI overlay changes and restart the HMI' }, ic('refresh', 16), 'Reload overlay');
     const codingLink = h('a', { class: 'btn', href: '#/coding' }, ic('gear', 16), 'Coding');
     const statsLink = h('a', { class: 'btn', href: '#/estatisticas' }, ic('activity', 16), 'Estatísticas avançadas');
-    const bar = h('div', { class: 'run-bar card' }, barEnv, barState, barUp, barFps, h('div', { class: 'spacer' }), statsLink, codingLink, stopBtn);
+    const bar = h('div', { class: 'run-bar card' }, barEnv, barState, barUp, barFps, h('div', { class: 'spacer' }), statsLink, codingLink, reloadBtn, stopBtn);
+    const reloadMessage = h('span', { role: 'status' });
+    const reloadProgress = h('progress', { max: 100, 'aria-label': 'Current overlay file transfer' });
+    const reloadTime = h('span', { class: 'muted small', 'aria-hidden': 'true' });
+    const reloadNote = h('div', { class: 'note reload-note', hidden: true },
+      h('div', { class: 'spinner sm', 'aria-hidden': 'true' }), reloadMessage, reloadProgress, reloadTime);
     const bootNote = h('span');
     const bootStep = h('span', { class: 'boot-step' }), bootPct = h('b'), bootBar = h('i'), bootEl = h('span', { class: 'muted small' });
     const boot = h('div', { class: 'boot card hidden' },
@@ -96,9 +103,35 @@
     const bezelBox = h('div', { class: 'bmw-bezel' },
       bezelImg,
       h('div', { class: 'bezel-hole' }, dispWrap, h('div', { class: 'glare' })));
+    // moldura (foto da central) ou só a imagem da tela; a escolha fica salva neste navegador
+    const frameBtns = {};
+    const frameSeg = h('div', { class: 'seg frame-seg', role: 'group', 'aria-label': 'Moldura da tela' },
+      [['bezel', 'Moldura', 'Mostrar a foto da central multimídia em volta da tela'], ['plain', 'Só a tela', 'Mostrar só a imagem da tela, sem moldura']].map(([m, l, tip]) =>
+        (frameBtns[m] = h('button', { type: 'button', class: 'segb', title: tip, onclick: () => setFrame(m) }, l))));
+    function setFrame(m) {
+      bezelBox.classList.toggle('plain', m === 'plain');
+      Object.keys(frameBtns).forEach((k) => { frameBtns[k].classList.toggle('on', k === m); frameBtns[k].setAttribute('aria-pressed', String(k === m)); });
+      IDE.pref.set('screenFrame', m);
+    }
+    const fullBtn = h('button', { type: 'button', class: 'btn sm', 'aria-label': 'Tela cheia', 'aria-pressed': 'false', onclick: async () => {
+      try {
+        if (document.fullscreenElement === dispCard) await document.exitFullscreen();
+        else await dispCard.requestFullscreen();
+      } catch (e) { toastErr(e); }
+    } }, ic('expand', 14), 'Tela cheia');
+    fullBtn.hidden = !document.fullscreenEnabled;
+    function onFullscreenChange() {
+      const active = document.fullscreenElement === dispCard;
+      const label = IDE.t(active ? 'Sair da tela cheia' : 'Tela cheia');
+      fullBtn.lastChild.textContent = label;
+      fullBtn.setAttribute('aria-label', label);
+      fullBtn.setAttribute('aria-pressed', String(active));
+    }
+    document.addEventListener('fullscreenchange', onFullscreenChange);
     const dispCard = h('div', { class: 'card display-card' },
-      h('div', { class: 'card-title' }, h('span', null, 'Display do carro'), dispSize),
+      h('div', { class: 'card-title' }, h('span', null, 'Display do carro'), h('div', { class: 'disp-meta' }, dispSize, frameSeg, fullBtn)),
       bezelBox);
+    setFrame(IDE.pref.get('screenFrame', 'bezel') === 'plain' ? 'plain' : 'bezel');
 
     // rotor + botões
     const rotorHost = h('div', { class: 'rotor-host', html: rotorSVG() });
@@ -144,7 +177,7 @@
     // tela "nenhum ambiente"
     const left = h('div', { class: 'run-left' }, dispCard, ctrlCard);
     const grid = h('div', { class: 'run-grid' }, left, tabsCard);
-    root.appendChild(h('div', { class: 'page wide run-page' }, bar, boot, errBox, grid));
+    root.appendChild(h('div', { class: 'page wide run-page' }, bar, reloadNote, boot, errBox, grid));
 
     /* ---------- entrada (fila serializada para manter a ordem) ---------- */
     let q = Promise.resolve();
@@ -292,7 +325,49 @@
     TABS.forEach(([id, label, icon]) => tabBar.appendChild(h('button', { class: 'tab', role: 'tab', type: 'button', 'data-tab': id, onclick: () => selectTab(id) }, ic(icon, 16), label)));
     selectTab(IDE.pref.get('run.tab', 'can') in IDE.tabDefs ? IDE.pref.get('run.tab', 'can') : 'can');
 
-    /* ---------- parar ---------- */
+    function showReload(s) {
+      const progress = s && s.state === 'running' && (s.overlay_reload ||
+        (R.reloadRequest && R.reloadRequest.env === s.env && {
+          phase: 'checking', elapsed_s: (performance.now() - R.reloadRequest.started) / 1000,
+        }));
+      reloadBtn.disabled = Boolean(progress);
+      reloadNote.hidden = !progress;
+      if (!progress) {
+        reloadMessage.textContent = '';
+        return;
+      }
+      const transferring = progress.phase === 'transferring';
+      const message = transferring
+        ? IDE.t('Transferring file {index} of {count} · {file}', progress)
+        : IDE.t({
+          checking: 'Checking overlay files…',
+          applying: 'Applying overlay changes…',
+          restarting: 'Restarting the HMI and waiting for the display…',
+        }[progress.phase]);
+      if (reloadMessage.textContent !== message) reloadMessage.textContent = message;
+      reloadProgress.hidden = !transferring;
+      if (transferring) reloadProgress.value = progress.file_pct;
+      reloadTime.textContent = IDE.t('Decorrido: {t}.', { t: IDE.fmtDur(progress.elapsed_s) });
+    }
+
+    reloadBtn.addEventListener('click', async () => {
+      const id = R.status && R.status.env;
+      if (!id || reloadBtn.disabled) return;
+      R.reloadRevision++;
+      R.reloadRequest = { env: id, started: performance.now() };
+      showReload(R.status);
+      try {
+        const result = await post('/api/env/' + encodeURIComponent(id) + '/overlay/reload');
+        toast(result.restarted ? IDE.t('Overlay reloaded and HMI restarted.') : IDE.t('No live overlay changes.'), result.restarted ? 'success' : 'info');
+        if (result.rebuild_required) toast(IDE.t('Some overlay entries require a rebuild and a full boot.'), 'info');
+      } catch (e) { toastErr(e); }
+      finally {
+        R.reloadRevision++;
+        R.reloadRequest = null;
+        if (R.status && R.status.env === id) R.status.overlay_reload = null;
+        if (!dead()) showReload(R.status);
+      }
+    });
     stopBtn.addEventListener('click', async () => {
       const env = R.status && R.status.env ? IDE.envById(R.status.env) : null;
       if (!await IDE.confirm({ title: 'Parar o emulador', message: env ? IDE.t('Parar "{name}"? O estado do sistema convidado será perdido.', { name: env.name }) : 'Parar o emulador? O estado do sistema convidado será perdido.', confirmLabel: 'Parar', danger: true, icon: 'stop' })) return;
@@ -337,6 +412,8 @@
       barUp.textContent = s.state === 'stopped' ? '' : IDE.t('Tempo ligado {t}', { t: IDE.fmtDur(s.uptime_s) });
       barFps.textContent = s.state === 'running' && s.fps != null ? IDE.t('{fps} quadros/s', { fps: IDE.fmtNum(s.fps, 1) }) : '';
       stopBtn.hidden = s.state === 'stopped';
+      reloadBtn.hidden = s.state !== 'running' || mgu;
+      showReload(s);
       // boot
       const booting = s.state === 'booting';
       boot.classList.toggle('hidden', !booting);
@@ -391,7 +468,9 @@
     }
     const stopLoop = IDE.loop(async () => {
       let s;
+      const revision = R.reloadRevision;
       try { s = await api('/api/run/status'); } catch (e) { return; }
+      if (revision !== R.reloadRevision && R.status && s.env === R.status.env) s.overlay_reload = R.status.overlay_reload;
       if (!dead()) applyStatus(s);
     }, () => (document.hidden ? 2000 : R.status && R.status.state === 'booting' ? 250 : R.status && R.status.state === 'running' ? 700 : 1000));
     setOverlay('wait', 'Conectando…');
@@ -401,6 +480,8 @@
     return {
       unmount() {
         R.dead = true; stopLoop(); offState();
+        document.removeEventListener('fullscreenchange', onFullscreenChange);
+        if (document.fullscreenElement === dispCard) document.exitFullscreen().catch(() => {});
         document.removeEventListener('keydown', onKeyDown); document.removeEventListener('keyup', onKeyUp); window.removeEventListener('blur', onBlur);
         TABS.forEach(([id]) => { const t = R.tabs[id]; if (t) { try { t.api.hide(); t.api.destroy && t.api.destroy(); } catch (e) { console.error(e); } } });
         onBlur();

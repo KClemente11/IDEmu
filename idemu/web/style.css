@@ -100,6 +100,9 @@ legend { padding: 0 8px; font-weight: 600; font-size: 12.5px; color: var(--accen
 .badge.live { background: var(--ok-bg); color: var(--ok-t); border-color: rgba(52, 197, 138, .45); } .badge.live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); animation: pulse 1.8s infinite; }
 .badge.brand-bmw { color: var(--accent2); } .badge.brand-mini { color: #ff9f6b; } .badge.brand-rr { color: var(--muted); }
 .note { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--r-sm); font-size: 13px; margin: 10px 0; border: 1px solid var(--line2); background: var(--panel3); }
+.reload-note { align-items: center; flex-wrap: wrap; }
+.reload-note [role="status"] { overflow-wrap: anywhere; }
+.reload-note progress { width: 120px; accent-color: var(--accent2); }
 .note .ico { margin-top: 1px; } .note.ok { background: var(--ok-bg); border-color: rgba(52, 197, 138, .4); color: var(--ok-t); } .note.warn { background: var(--warn-bg); border-color: rgba(240, 180, 64, .4); color: var(--warn-t); } .note.danger { background: var(--danger-bg); border-color: rgba(239, 91, 91, .45); color: var(--danger-t); }
 .form-msg { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0 4px; font-size: 13px; min-height: 0; } .form-msg.ok { color: var(--ok-t); } .form-msg.err { color: var(--danger-t); }
 .placeholder { padding: 18px; border: 1px dashed var(--line2); border-radius: var(--r-sm); color: var(--faint); text-align: center; font-size: 13px; }

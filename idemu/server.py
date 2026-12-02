@@ -626,12 +626,26 @@ class H(BaseHTTPRequestHandler):
             if act in ('update', 'start', 'stop', 'delete', 'duplicate', 'snapshot', 'vin') and m != 'POST': raise ApiError('use POST', 405)
             if act == 'update': return A.update(eid, d)
             if act == 'vin': return A.apply_vin(eid, d.get('vin'), d.get('hu_variant'))
-            if act == 'overlay':           # iDrive 5/6: arquivos do usuário gravados nas imagens a cada build (idemu/overlay.py)
+            if act == 'overlay':
                 env = A.load_env(eid)
                 if env.get('kind'): raise ApiError('o overlay só existe para o iDrive 5/6', 400)
                 sub = P[3] if len(P) > 3 else ''
                 if not sub: return overlay.status(A.env_dir(eid))
                 if sub == 'open' and m == 'POST': return overlay.reveal(A.env_dir(eid))
+                if sub == 'reload' and m == 'POST':
+                    rt = A.rt
+                    if not rt or rt.id != eid or rt.state != 'running':
+                        raise ApiError('Start this environment before reloading its overlay.', 409)
+                    reload = rt.overlay_reload
+                    if not reload.lock.acquire(blocking=False):
+                        raise ApiError('An overlay reload is already in progress.', 409)
+                    try:
+                        from .guestfs import GuestError
+                        return reload.apply()
+                    except (GuestError, OSError, ValueError) as e:
+                        raise ApiError(str(e), 409) from e
+                    finally:
+                        reload.lock.release()
                 raise ApiError('rota desconhecida', 404)
             if act == 'files':
                 sub = P[3] if len(P) > 3 else ''

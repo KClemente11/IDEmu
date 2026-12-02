@@ -74,6 +74,18 @@ python3 -m idemu gui   # the same, web interface at http://127.0.0.1:8765
 New environment → iDrive version → car model → required files → parameters → create → build (~20 s for iDrive 5/6) → start. Command line:
 `python3 -m idemu list | build <id> | run <id>`.
 
+## Reloading iDrive 5/6 overlays
+
+Open **Overlay** on the environment card. Edit plugins under `sda/var/opt/hmi` or
+`sda/opt/hmi`, or edit HMI resources under `sdb`. While the environment is
+running, click **Reload overlay** on the Run screen. IDEmu applies changed files
+in the guest and relaunches the HMI. The head-unit VM stays up.
+
+Use **Rebuild** and a full boot to bake the changes into the environment, apply
+`delete.txt`, remove files already baked into the image, or change other
+`sda` files. Live `sdb` entries are available by path. Use a rebuild when new
+entries must appear in directory listings on that volume.
+
 ## Highlights
 
 * **Real software**: the original HMI binaries run unmodified; hardware that is missing in the VM is replaced by small shims (graphics, window system,

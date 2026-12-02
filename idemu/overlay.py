@@ -31,7 +31,9 @@ Files here are added on top of the SWFL content every time you (re)build the env
   sdb/<path>   -> /opt/hmi/ID5/data/ro/<path> (HMI data, mounted read-only in the guest)
   delete.txt   one guest path per line to leave out of the image (# starts a comment)
 
-After changing anything here: Rebuild the environment, then start it with a full (cold) boot.
+While the environment is running, use Reload overlay on the Run screen to try HMI
+files from sda/opt/hmi, sda/var/opt/hmi and sdb. This restarts the HMI inside QNX.
+Rebuild and start with a full (cold) boot to persist changes or apply delete.txt.
 Limits: QNX4 file names (sda) up to 48 characters; sda content must fit the 480 MB RAM disk.
 ELF files and scripts starting with #! become executable (755); everything else is 644.
 """

@@ -14,7 +14,6 @@ para poder ser carregado direto pelo sshshell.py (ForceCommand).
 """
 import base64
 import binascii
-import fcntl
 import hashlib
 import os
 import re
@@ -66,7 +65,7 @@ class GuestSession(object):
         self.timeout = float(timeout)
         self.use_lock = lock
         self.shared = shared
-        self.lock_path = lock_path or lock_path_for(sock_path)
+        self.lock_path = (lock_path or lock_path_for(sock_path)) if lock else None
         self.lock_timeout = self.timeout if lock_timeout is None else lock_timeout
         self._lockfd = None
         self.sock = None
@@ -83,7 +82,10 @@ class GuestSession(object):
         if self.use_lock:
             self._acquire_lock()
         try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            family = socket.AF_INET if isinstance(self.sock_path, tuple) else socket.AF_UNIX
+            s = socket.socket(family, socket.SOCK_STREAM)
+            if family == socket.AF_INET:
+                s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             s.settimeout(5.0)
             try:
                 s.connect(self.sock_path)
@@ -106,6 +108,7 @@ class GuestSession(object):
         self._release_lock()
 
     def _acquire_lock(self):
+        import fcntl
         fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
         mode = (fcntl.LOCK_SH if self.shared else fcntl.LOCK_EX) | fcntl.LOCK_NB
         deadline = time.monotonic() + self.lock_timeout
@@ -122,6 +125,7 @@ class GuestSession(object):
 
     def _release_lock(self):
         if self._lockfd is not None:
+            import fcntl
             try:
                 fcntl.flock(self._lockfd, fcntl.LOCK_UN)
             finally:
@@ -166,7 +170,7 @@ class GuestSession(object):
         sep = " " if re.search(r"(?<!&)&\s*$", c) else "; "
         return self.run_lines(None, timeout, inner=c, sep=sep)
 
-    def run_lines(self, lines, timeout=None, inner=None, sep="; "):
+    def run_lines(self, lines, timeout=None, inner=None, sep="; ", wait_for_echo=False):
         """Envia várias linhas (script/heredoc) entre marcadores. Devolve (rc, saida)."""
         timeout = self.timeout if timeout is None else float(timeout)
         tok = uuid.uuid4().hex[:10]
@@ -182,12 +186,22 @@ class GuestSession(object):
                     endm.encode("utf-8") + EOL)
         re_begin = re.compile(("__IDEMU_B_%s__\r?\n" % tok).encode())
         re_end = re.compile(("__IDEMU_RC_%s_(\\d+)__" % tok).encode())
-        self.send(data)
-        buf = b""
+        buf = self._send_echoed(data) if wait_for_echo else b""
+        if not wait_for_echo:
+            self.send(data)
         deadline = time.monotonic() + timeout
         sync_deadline = time.monotonic() + min(timeout, 10.0)
         started = None
         while True:
+            if started is None:
+                m = re_begin.search(buf)
+                if m:
+                    started = m.end()
+            if started is not None:
+                m = re_end.search(buf, started)
+                if m:
+                    out = normalize_output(buf[started:m.start()])
+                    return int(m.group(1)), out
             now = time.monotonic()
             if started is None and now >= sync_deadline:
                 self._abort()
@@ -208,15 +222,28 @@ class GuestSession(object):
             if not chunk:
                 raise GuestError("o console do guest fechou a conexão")
             buf += chunk
-            if started is None:
-                m = re_begin.search(buf)
-                if m:
-                    started = m.end()
-            if started is not None:
-                m = re_end.search(buf, started)
-                if m:
-                    out = normalize_output(buf[started:m.start()])
-                    return int(m.group(1)), out
+
+    def _send_echoed(self, data):
+        """Keep only a few characters in flight on the emulated UART."""
+        result = bytearray()
+        for line in data.split(EOL)[:-1]:
+            pieces = (line[i:i + 8] for i in range(0, len(line), 8))
+            for piece in (*pieces, EOL):
+                expected = b"\n" if piece == EOL else piece
+                deadline = time.monotonic() + 5
+                echoed = bytearray()
+                self.send(piece)
+                while expected not in echoed:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not select.select([self.sock], [], [], remaining)[0]:
+                        self._abort()
+                        raise GuestTimeout("The guest stopped echoing the overlay transfer.", bytes(result + echoed))
+                    received = self.sock.recv(4096)
+                    if not received:
+                        raise GuestError("The guest console closed during the overlay transfer.")
+                    echoed.extend(received)
+                result.extend(echoed)
+        return bytes(result)
 
     def _abort(self):
         try:

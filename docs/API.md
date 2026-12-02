@@ -49,6 +49,13 @@ As ações que mudam algo (`update`, `start`, `stop`, `delete`, `duplicate`, `sn
 No iDrive 5/6, `coding.hu_variant` é o tipo de head unit: `professional` (10,25" 1440×540, navegação, toque), `business` (8,8" 1280×480) ou `entrynav` (6,5" 800×480, sem toque).
 O catálogo traz a lista em `hu_variants`; a PSdZData só tem o firmware do NBT Evo, então os três são o mesmo firmware com codificação diferente.
 
+POST /api/env/<id>/overlay/reload {} -> {"updated":n,"restarted":bool,"rebuild_required":n}
+     (iDrive 5/6 em execução. Aplica alterações do HMI na RAM e aguarda os quadros do HMI reiniciado.
+     `rebuild_required` conta entradas que precisam de recompilação e boot completo.)
+Enquanto a recarga está em andamento, `GET /api/run/status` inclui `overlay_reload` com
+`phase` (`checking`, `transferring`, `applying` ou `restarting`) e `elapsed_s`.
+Durante a transferência, também inclui `file`, `index` (a partir de 1), `count` e `file_pct` (0 a 100).
+
 ## VIN
 GET  /api/vin/decode?vin=<17 caracteres> -> {vin, wmi, maker, type_key, model_year, found, chassis, chassis_name, brand, body, engine, drive, gearbox, steering, market, us,
      generation ("id4".."id8"), series, check_digit_ok, notes:[...], table:{state:"ready|building|error", pct}, env:{generation, series, chassis, brand, name, model_name, coding:{...}}}
